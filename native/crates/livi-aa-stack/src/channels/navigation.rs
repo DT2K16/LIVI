@@ -134,6 +134,10 @@ pub struct NavigationStateUpdate {
     pub maneuver_type: Option<u32>,
     pub road_name: Option<String>,
     pub cue: Option<String>,
+    /// All road names of the step, joined with " / ".
+    pub roads: Option<String>,
+    /// Lane guidance of the step: per lane, each direction as (shape, recommended).
+    pub lanes: Vec<Vec<(u32, bool)>>,
     pub destination_address: Option<String>,
 }
 
@@ -311,12 +315,32 @@ pub fn decode_state(payload: &[u8]) -> NavigationStateUpdate {
                             out.road_name = Some(text(r.bytes));
                         }
                     }
-                } else if s.field == 4 && s.wire == WIRE_LEN && out.cue.is_none() {
-                    for c in decode_fields(s.bytes) {
-                        if c.field == 1 && c.wire == WIRE_LEN && out.cue.is_none() {
-                            out.cue = Some(text(c.bytes));
+                } else if s.field == 3 && s.wire == WIRE_LEN {
+                    let mut lane = Vec::new();
+                    for d in decode_fields(s.bytes) {
+                        if d.field == 1 && d.wire == WIRE_LEN {
+                            let (mut shape, mut recommended) = (0, false);
+                            for x in decode_fields(d.bytes) {
+                                if x.field == 1 && x.wire == WIRE_VARINT {
+                                    shape = decode_varint_value(x.bytes);
+                                } else if x.field == 2 && x.wire == WIRE_VARINT {
+                                    recommended = decode_varint_value(x.bytes) != 0;
+                                }
+                            }
+                            lane.push((shape, recommended));
                         }
                     }
+                    if !lane.is_empty() {
+                        out.lanes.push(lane);
+                    }
+                } else if s.field == 4 && s.wire == WIRE_LEN && out.cue.is_none() {
+                    let names: Vec<String> = decode_fields(s.bytes)
+                        .into_iter()
+                        .filter(|c| c.field == 1 && c.wire == WIRE_LEN)
+                        .map(|c| text(c.bytes))
+                        .collect();
+                    out.cue = names.first().cloned();
+                    out.roads = (!names.is_empty()).then(|| names.join(" / "));
                 }
             }
         } else if f.field == 2 && f.wire == WIRE_LEN && out.destination_address.is_none() {
@@ -508,8 +532,35 @@ mod tests {
                 maneuver_type: Some(8),
                 road_name: Some("Ring".into()),
                 cue: Some("cue1".into()),
+                roads: Some("cue1 / cue2".into()),
+                lanes: Vec::new(),
                 destination_address: Some("Home".into()),
             }
+        );
+        let lane = |directions: &[(i64, i64)]| {
+            field_len_delim(
+                3,
+                &directions
+                    .iter()
+                    .map(|(shape, rec)| {
+                        field_len_delim(1, &[field_varint(1, *shape), field_varint(2, *rec)].concat())
+                    })
+                    .collect::<Vec<_>>()
+                    .concat(),
+            )
+        };
+        let with_lanes = field_len_delim(
+            1,
+            &[
+                field_len_delim(1, &field_varint(1, 23)),
+                lane(&[(1, 0), (5, 1)]),
+                lane(&[(1, 1)]),
+            ]
+            .concat(),
+        );
+        assert_eq!(
+            decode_state(&with_lanes).lanes,
+            vec![vec![(1, false), (5, true)], vec![(1, true)]]
         );
         let distance =
             |m: i64, d: &str, u: i64| [field_varint(1, m), s(2, d), field_varint(3, u)].concat();

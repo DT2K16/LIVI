@@ -950,12 +950,17 @@ impl Projection {
     }
 }
 
-fn written_out(nav: &mut Navigation, language: nav_text::Language) {
+fn written_out(nav: &mut Navigation, language: nav_text::Language, miles: bool) {
+    let distance = if miles {
+        nav_text::distance_imperial
+    } else {
+        nav_text::distance
+    };
     nav.maneuver_text = nav
         .maneuver_type
         .and_then(|code| nav_text::maneuver(code, language));
-    nav.maneuver_distance_text = nav.remain_distance.and_then(nav_text::distance);
-    nav.destination_distance_text = nav.distance_to_destination.and_then(nav_text::distance);
+    nav.maneuver_distance_text = nav.remain_distance.and_then(distance);
+    nav.destination_distance_text = nav.distance_to_destination.and_then(distance);
     nav.time_left_text = nav.time_to_destination.and_then(nav_text::time_left);
     for m in &mut nav.maneuvers {
         m.maneuver_text = m

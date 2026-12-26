@@ -4,7 +4,7 @@
 
 use livi_core_proto::aa_events::AaHelperEvent;
 use livi_core_proto::ids::same_mac;
-use livi_core_proto::state::Repeat;
+use livi_core_proto::state::{Lane, LaneGuidance, Repeat};
 
 use super::*;
 
@@ -336,6 +336,10 @@ impl Projection {
             Navigation {
                 active: from.active,
                 road_name: from.road_name,
+                after_road_name: from.after_road_name.filter(|r| !r.is_empty()),
+                lane_guidance: lane_guidance(from.lanes.as_deref().unwrap_or_default()),
+                lane_guidance_index: from.lanes.as_deref().filter(|l| !l.is_empty()).map(|_| 0),
+                lane_guidance_shown: from.lanes.as_deref().filter(|l| !l.is_empty()).map(|_| true),
                 destination_name: from.destination_name,
                 time_to_destination: from.time_to_destination.map(f64::from),
                 distance_to_destination: from.distance_to_destination.map(f64::from),
@@ -355,11 +359,93 @@ impl Projection {
     }
 }
 
+/// Arrow angle for a lane direction from the phone: 0 is straight, positive turns right.
+fn lane_angle(shape: u32) -> Option<i32> {
+    match shape {
+        1 => Some(0),
+        2 => Some(-45),
+        3 => Some(45),
+        4 => Some(-90),
+        5 => Some(90),
+        6 => Some(-135),
+        7 => Some(135),
+        8 => Some(-180),
+        9 => Some(180),
+        _ => None,
+    }
+}
+
+fn lane_guidance(lanes: &[Vec<(u32, bool)>]) -> Vec<LaneGuidance> {
+    if lanes.is_empty() {
+        return Vec::new();
+    }
+    let lanes = lanes
+        .iter()
+        .enumerate()
+        .map(|(index, directions)| Lane {
+            index: index as u32,
+            status: None,
+            angles: directions
+                .iter()
+                .filter_map(|(shape, _)| lane_angle(*shape))
+                .collect(),
+            highlight_angle: directions
+                .iter()
+                .find(|(_, recommended)| *recommended)
+                .and_then(|(shape, _)| lane_angle(*shape)),
+        })
+        .collect();
+    vec![LaneGuidance {
+        index: 0,
+        description: None,
+        lanes,
+    }]
+}
+
 fn repeat(all: Option<bool>, one: Option<bool>) -> Option<Repeat> {
     match (all, one) {
         (_, Some(true)) => Some(Repeat::One),
         (Some(true), _) => Some(Repeat::All),
         (None, None) => None,
         _ => Some(Repeat::Off),
+    }
+}
+
+#[cfg(test)]
+mod lane_tests {
+    use super::*;
+
+    #[test]
+    fn directions_become_arrow_angles() {
+        let expected = [
+            (1, 0),
+            (2, -45),
+            (3, 45),
+            (4, -90),
+            (5, 90),
+            (6, -135),
+            (7, 135),
+            (8, -180),
+            (9, 180),
+        ];
+        for (shape, angle) in expected {
+            assert_eq!(lane_angle(shape), Some(angle), "shape {shape}");
+        }
+        assert_eq!(lane_angle(0), None);
+        assert_eq!(lane_angle(10), None);
+    }
+
+    #[test]
+    fn lanes_keep_their_order_and_highlight_the_recommended_arrow() {
+        assert!(lane_guidance(&[]).is_empty());
+        let guidance = lane_guidance(&[vec![(1, false), (5, true)], vec![(1, true)], vec![(0, true)]]);
+        assert_eq!(guidance.len(), 1);
+        let lanes = &guidance[0].lanes;
+        assert_eq!(lanes.len(), 3);
+        assert_eq!((lanes[0].angles.clone(), lanes[0].highlight_angle), (vec![0, 90], Some(90)));
+        assert_eq!((lanes[1].angles.clone(), lanes[1].highlight_angle), (vec![0], Some(0)));
+        // An unknown direction is left out instead of drawn wrongly.
+        assert_eq!((lanes[2].angles.clone(), lanes[2].highlight_angle), (vec![], None));
+        assert_eq!(lanes[1].index, 1);
     }
 }

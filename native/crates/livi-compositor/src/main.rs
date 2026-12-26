@@ -7,6 +7,7 @@ mod ctrl;
 mod deco;
 mod drm;
 mod host;
+mod hud;
 mod input;
 mod layout;
 mod projection;

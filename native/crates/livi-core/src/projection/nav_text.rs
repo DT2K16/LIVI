@@ -93,6 +93,26 @@ pub fn distance(meters: f64) -> Option<String> {
     }
 }
 
+/// Distances in miles and feet, for drivers who set the speed unit to mph.
+pub fn distance_imperial(meters: f64) -> Option<String> {
+    if !meters.is_finite() || meters < 0.0 {
+        return None;
+    }
+    const METERS_PER_MILE: f64 = 1609.344;
+    const FEET_PER_METER: f64 = 3.280_839_895;
+    let miles = meters / METERS_PER_MILE;
+    if miles < 0.1 {
+        let feet = meters * FEET_PER_METER;
+        let step = if feet < 100.0 { 10.0 } else { 50.0 };
+        return Some(format!("{} ft", ((feet / step).round() * step) as u64));
+    }
+    if miles < 10.0 {
+        Some(format!("{} mi", one_decimal(miles)))
+    } else {
+        Some(format!("{} mi", miles.round()))
+    }
+}
+
 fn one_decimal(v: f64) -> String {
     let exact = format!("{v:.30}");
     let (whole, fraction) = exact.split_once('.').unwrap_or((&exact, "0"));
@@ -162,6 +182,26 @@ mod tests {
         }
         assert_eq!(distance(1250.0).as_deref(), Some("1.3 km"));
         assert_eq!(distance(f64::NAN), None);
+    }
+
+    #[test]
+    fn miles_and_feet_for_the_imperial_setting() {
+        let cases = [
+            (0.0, "0 ft"),
+            (30.0, "100 ft"),
+            (60.0, "200 ft"),
+            (150.0, "500 ft"),
+            (160.0, "500 ft"),
+            (161.0, "0.1 mi"),
+            (1609.344, "1.0 mi"),
+            (4506.0, "2.8 mi"),
+            (51_000.0, "32 mi"),
+        ];
+        for (meters, text) in cases {
+            assert_eq!(distance_imperial(meters).as_deref(), Some(text), "{meters} m");
+        }
+        assert_eq!(distance_imperial(f64::NAN), None);
+        assert_eq!(distance_imperial(-1.0), None);
     }
 
     #[test]

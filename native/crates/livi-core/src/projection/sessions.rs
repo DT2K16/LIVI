@@ -371,6 +371,7 @@ impl Projection {
         written_out(
             &mut navigation,
             nav_text::Language::of(&self.config_seen.language),
+            self.config_seen.speed_unit == livi_core_proto::config::SpeedUnit::Mph,
         );
         self.router.report(
             crate::media::Kind::Phone,

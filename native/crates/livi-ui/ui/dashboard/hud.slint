@@ -1,0 +1,180 @@
+// HUD build: one large turn and arrival card at the bottom left of the map.
+// The card has a fixed width; text that is too long is made smaller to fit.
+import { DashState } from "state.slint";
+import { Fact, Maneuver } from "nav.slint";
+
+// One line of text that never gets wider than the space it is given: it shrinks
+// (down to three quarters of its size, then it is cut off with "...") instead of widening the box.
+component FitText inherits Rectangle {
+    in property <string> text;
+    in property <length> size;
+    in property <int> weight: 400;
+    in property <color> text-color: #ffffff;
+
+    // A fixed height keeps the card from jumping while the text shrinks.
+    height: root.size * 1.2;
+
+    // Invisible copy at full size, only used to learn how wide the text wants to be.
+    measure := Text {
+        x: 0px;
+        y: 0px;
+        text: root.text;
+        font-size: root.size;
+        font-weight: root.weight;
+        opacity: 0;
+    }
+
+    Text {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        font-size: root.size * max(0.75, min(1.0, parent.width / max(measure.preferred-width, 1px)));
+        font-weight: root.weight;
+        color: root.text-color;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+export component HudCard inherits Rectangle {
+    // 1 unit is one pixel on a 1920x1080 screen.
+    property <length> u: min(root.height / 1080, root.width / 1920);
+    property <length> margin: 48 * root.u;
+    property <length> card-width: 860 * root.u;
+    property <length> pad: 32 * root.u;
+    property <length> inner: root.card-width - 2 * root.pad - 2 * 4 * root.u;
+    // The road or exit to take, then the instruction, without repeating either.
+    property <string> primary: DashState.nav-after-road != "" ? DashState.nav-after-road : DashState.nav-road != "" ? DashState.nav-road : DashState.nav-maneuver;
+    property <string> secondary: (DashState.nav-after-road != "" && DashState.nav-road != "" && DashState.nav-road != DashState.nav-after-road) ? DashState.nav-road : (DashState.nav-maneuver != "" && DashState.nav-maneuver != root.primary) ? DashState.nav-maneuver : "";
+    // Lane arrows get smaller when there are many lanes, so the row always fits.
+    property <int> lane-count: DashState.nav-lanes.length;
+    property <length> lane-gap: 14 * root.u;
+    property <length> lane-cell: min(64 * root.u, (root.inner - root.lane-gap * root.lane-count) / max(root.lane-count, 1));
+
+    if DashState.nav-active && DashState.own-turn: Rectangle {
+        x: root.margin;
+        y: root.height - root.margin - self.height;
+        width: root.card-width;
+        height: body.preferred-height;
+        border-radius: 32 * root.u;
+        // Solid black with a white edge (amber after the filter), so the card
+        // stays readable over any part of the map.
+        background: #000000;
+        border-width: 4 * root.u;
+        border-color: #ffffff;
+
+        body := VerticalLayout {
+            padding: root.pad;
+            spacing: 20 * root.u;
+
+            HorizontalLayout {
+                spacing: 32 * root.u;
+                VerticalLayout {
+                    alignment: center;
+                    Maneuver {
+                        size: 180 * root.u;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 6 * root.u;
+                    FitText {
+                        text: DashState.nav-distance != "" ? DashState.nav-distance : "—";
+                        size: 120 * root.u;
+                        weight: 700;
+                    }
+                    FitText {
+                        text: root.primary;
+                        size: 56 * root.u;
+                        weight: 600;
+                    }
+                    if root.secondary != "": FitText {
+                        text: root.secondary;
+                        size: 42 * root.u;
+                        text-color: #ffffffcc;
+                    }
+                }
+            }
+
+            if root.lane-count > 0: HorizontalLayout {
+                spacing: root.lane-gap;
+                alignment: center;
+                for lane in DashState.nav-lanes: Rectangle {
+                    width: root.lane-cell;
+                    height: root.lane-cell;
+                    for arrow in lane.arrows: Image {
+                        x: root.lane-cell * 0.0625;
+                        y: root.lane-cell * 0.0625;
+                        width: root.lane-cell * 0.875;
+                        height: root.lane-cell * 0.875;
+                        source: @image-url("../icons/Straight.svg");
+                        transform-rotation: arrow.angle * 1deg;
+                        colorize: arrow.on ? #ffffff : #ffffff55;
+                    }
+                }
+            }
+
+            // Arrival time, time left and distance left: centered, and made smaller
+            // together if they are ever wider than the card.
+            Rectangle {
+                height: 56 * root.u;
+                // Invisible copy at full size, only used to measure the row.
+                Rectangle {
+                    opacity: 0;
+                    width: probe.preferred-width;
+                    height: parent.height;
+                    probe := HorizontalLayout {
+                        spacing: 48 * root.u;
+                        if DashState.nav-eta != "": Fact {
+                            u: root.u;
+                            size: 48;
+                            icon: @image-url("../icons/Flag.svg");
+                            text: DashState.nav-eta;
+                        }
+                        if DashState.nav-time-left != "": Fact {
+                            u: root.u;
+                            size: 48;
+                            icon: @image-url("../icons/AccessTime.svg");
+                            text: DashState.nav-time-left;
+                        }
+                        if DashState.nav-destination-distance != "": Fact {
+                            u: root.u;
+                            size: 48;
+                            icon: @image-url("../icons/Route.svg");
+                            text: DashState.nav-destination-distance;
+                        }
+                    }
+                }
+                holder := Rectangle {
+                    property <float> fit: max(0.75, min(1.0, parent.width / max(probe.preferred-width, 1px)));
+                    width: row.preferred-width;
+                    height: parent.height;
+                    x: (parent.width - self.width) / 2;
+                    row := HorizontalLayout {
+                        spacing: 48 * root.u * holder.fit;
+                        if DashState.nav-eta != "": Fact {
+                            u: root.u;
+                            size: 48 * holder.fit;
+                            icon: @image-url("../icons/Flag.svg");
+                            text: DashState.nav-eta;
+                        }
+                        if DashState.nav-time-left != "": Fact {
+                            u: root.u;
+                            size: 48 * holder.fit;
+                            icon: @image-url("../icons/AccessTime.svg");
+                            text: DashState.nav-time-left;
+                        }
+                        if DashState.nav-destination-distance != "": Fact {
+                            u: root.u;
+                            size: 48 * holder.fit;
+                            icon: @image-url("../icons/Route.svg");
+                            text: DashState.nav-destination-distance;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

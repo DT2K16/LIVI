@@ -71,7 +71,8 @@ export component AppWindow inherits Window {
     callback seek(float);
     callback spectrum-changed(bool);
 
-    property <bool> nav-hidden: (root.page == Page.projection && root.phone == PhoneState.streaming) || (root.page == Page.media && root.local-video);
+    // HUD build: the sidebar is never shown.
+    property <bool> nav-hidden: true;
     property <bool> nav-asleep;
 
     public function wake-nav() {

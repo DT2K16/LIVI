@@ -46,6 +46,24 @@ varying vec2 v_coords;
 uniform float u_gamma;
 uniform float u_contrast;
 uniform vec3 u_gain;
+uniform float u_hud;
+uniform vec3 u_hud_tint;
+uniform vec3 u_hud_red;
+uniform vec3 u_hud_warn;
+uniform float u_hud_fill;
+uniform vec3 u_hud_g0;
+uniform vec3 u_hud_g1;
+uniform vec3 u_hud_g2;
+uniform vec3 u_hud_g3;
+uniform vec3 u_hud_g4;
+uniform vec3 u_hud_g5;
+uniform float u_hud_gr;
+uniform vec3 u_hud_ltext;
+uniform vec3 u_hud_lfill;
+uniform vec4 u_hud_label;
+uniform vec3 u_hud_tone;
+uniform vec4 u_hud_bands;
+uniform vec2 u_hud_sat;
 #if defined(DEBUG_FLAGS)
 uniform float tint;
 #endif
@@ -54,6 +72,47 @@ void main() {
     c = pow(c, vec3(1.0 / u_gamma));
     c = (c - 0.5) * u_contrast + 0.5;
     c = clamp(c * u_gain, 0.0, 1.0);
+    if (u_hud > 0.5) {
+        float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        float chroma = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+        float floor_ = u_hud_tone.x;
+        float ceil_ = u_hud_tone.y;
+        float split = u_hud_bands.x;
+        vec3 col = vec3(0.0);
+        if (luma >= split) {
+            float a = pow(clamp((luma - split) / (ceil_ - split), 0.0, 1.0), u_hud_tone.z);
+            col = u_hud_tint * mix(u_hud_bands.w, 1.0, a);
+        } else if (luma > floor_) {
+            float r = (luma - floor_) / (split - floor_);
+            col = u_hud_red * mix(u_hud_bands.y, u_hud_bands.z, r);
+        }
+        float mx = max(c.r, max(c.g, c.b));
+        float route = smoothstep(u_hud_sat.x, u_hud_sat.y, chroma);
+        // Ground and water are more colorful than roads and buildings, but less than the route.
+        col *= 1.0 - smoothstep(u_hud_fill, u_hud_fill + 0.04, chroma) * (1.0 - route);
+        // Flat ground colors from the list go black.
+        float near = min(min(distance(c, u_hud_g0), distance(c, u_hud_g1)),
+                         min(distance(c, u_hud_g2), distance(c, u_hud_g3)));
+        near = min(near, min(distance(c, u_hud_g4), distance(c, u_hud_g5)));
+        col *= smoothstep(u_hud_gr, u_hud_gr + 0.02, near);
+        // Route colors: blue or cyan stays amber, yellow or orange traffic turns warn, red turns red.
+        float warm = smoothstep(0.35, 0.6, c.r / max(mx, 0.001));
+        float redness = 1.0 - smoothstep(0.4, 0.7, c.g / max(c.r, 0.001));
+        vec3 route_color = mix(u_hud_tint, mix(u_hud_warn, u_hud_red, redness), warm);
+        col = mix(col, route_color, route);
+        // Route name bubbles: a light box with dark text. Colors on the line between
+        // the text color and the box color are cut cleanly: the dark end goes black,
+        // the light end becomes a plain amber box.
+        vec3 lv = u_hud_lfill - u_hud_ltext;
+        vec3 lw = c - u_hud_ltext;
+        float lt = dot(lw, lv) / max(dot(lv, lv), 0.0001);
+        float ld = length(lw - clamp(lt, 0.0, 1.0) * lv);
+        float inlab = (1.0 - smoothstep(u_hud_label.x, u_hud_label.x + 0.02, ld))
+            * step(-0.08, lt) * step(lt, 1.08) * u_hud_label.w;
+        float textness = 1.0 - smoothstep(u_hud_label.y - 0.1, u_hud_label.y + 0.1, lt);
+        col = mix(col, u_hud_tint * u_hud_label.z * (1.0 - textness), inlab);
+        c = col;
+    }
     gl_FragColor = vec4(c, 1.0) * alpha;
 }
 "#;
@@ -69,6 +128,24 @@ pub fn cal_program(state: &mut LiviState) -> Option<GlesTexProgram> {
             UniformName::new("u_gamma", UniformType::_1f),
             UniformName::new("u_contrast", UniformType::_1f),
             UniformName::new("u_gain", UniformType::_3f),
+            UniformName::new("u_hud", UniformType::_1f),
+            UniformName::new("u_hud_tint", UniformType::_3f),
+            UniformName::new("u_hud_red", UniformType::_3f),
+            UniformName::new("u_hud_warn", UniformType::_3f),
+            UniformName::new("u_hud_fill", UniformType::_1f),
+            UniformName::new("u_hud_g0", UniformType::_3f),
+            UniformName::new("u_hud_g1", UniformType::_3f),
+            UniformName::new("u_hud_g2", UniformType::_3f),
+            UniformName::new("u_hud_g3", UniformType::_3f),
+            UniformName::new("u_hud_g4", UniformType::_3f),
+            UniformName::new("u_hud_g5", UniformType::_3f),
+            UniformName::new("u_hud_gr", UniformType::_1f),
+            UniformName::new("u_hud_ltext", UniformType::_3f),
+            UniformName::new("u_hud_lfill", UniformType::_3f),
+            UniformName::new("u_hud_label", UniformType::_4f),
+            UniformName::new("u_hud_tone", UniformType::_3f),
+            UniformName::new("u_hud_bands", UniformType::_4f),
+            UniformName::new("u_hud_sat", UniformType::_2f),
         ],
     ) {
         Ok(p) => {
@@ -541,6 +618,7 @@ pub struct FrameParts {
     pub clear: Color32F,
     pub cal: Option<GlesTexProgram>,
     pub uniforms: Vec<Uniform<'static>>,
+    pub snapshot: Option<std::path::PathBuf>,
 }
 
 pub fn frame_parts(state: &mut LiviState, screen_idx: usize) -> FrameParts {
@@ -555,24 +633,74 @@ pub fn frame_parts(state: &mut LiviState, screen_idx: usize) -> FrameParts {
         }
     };
     let elements = collect_elements(state, screen_idx);
-    let cal = if state.cal.active && !state.cal.in_lut {
+    let hud = state.hud.get();
+    let user_cal = state.cal.active && !state.cal.in_lut;
+    let cal = if user_cal || hud.is_some() {
         cal_program(state)
     } else {
         None
     };
+    // The user's own calibration only runs here when the display has no gamma table.
+    let (gamma, contrast, gain) = if user_cal {
+        (state.cal.gamma, state.cal.contrast, state.cal.gain)
+    } else {
+        (1.0, 1.0, [1.0; 3])
+    };
+    let hud_on = hud.unwrap_or_default();
     let uniforms = vec![
-        Uniform::new("u_gamma", state.cal.gamma),
-        Uniform::new("u_contrast", state.cal.contrast),
+        Uniform::new("u_gamma", gamma),
+        Uniform::new("u_contrast", contrast),
+        Uniform::new("u_gain", (gain[0], gain[1], gain[2])),
+        Uniform::new("u_hud", if hud.is_some() { 1.0_f32 } else { 0.0 }),
         Uniform::new(
-            "u_gain",
-            (state.cal.gain[0], state.cal.gain[1], state.cal.gain[2]),
+            "u_hud_tint",
+            (hud_on.tint[0], hud_on.tint[1], hud_on.tint[2]),
         ),
+        Uniform::new("u_hud_red", (hud_on.red[0], hud_on.red[1], hud_on.red[2])),
+        Uniform::new("u_hud_warn", (hud_on.warn[0], hud_on.warn[1], hud_on.warn[2])),
+        Uniform::new("u_hud_fill", hud_on.fill),
+        Uniform::new("u_hud_g0", (hud_on.ground[0][0], hud_on.ground[0][1], hud_on.ground[0][2])),
+        Uniform::new("u_hud_g1", (hud_on.ground[1][0], hud_on.ground[1][1], hud_on.ground[1][2])),
+        Uniform::new("u_hud_g2", (hud_on.ground[2][0], hud_on.ground[2][1], hud_on.ground[2][2])),
+        Uniform::new("u_hud_g3", (hud_on.ground[3][0], hud_on.ground[3][1], hud_on.ground[3][2])),
+        Uniform::new("u_hud_g4", (hud_on.ground[4][0], hud_on.ground[4][1], hud_on.ground[4][2])),
+        Uniform::new("u_hud_g5", (hud_on.ground[5][0], hud_on.ground[5][1], hud_on.ground[5][2])),
+        Uniform::new("u_hud_gr", hud_on.ground_r),
+        Uniform::new(
+            "u_hud_ltext",
+            (hud_on.label_text[0], hud_on.label_text[1], hud_on.label_text[2]),
+        ),
+        Uniform::new(
+            "u_hud_lfill",
+            (hud_on.label_fill[0], hud_on.label_fill[1], hud_on.label_fill[2]),
+        ),
+        Uniform::new(
+            "u_hud_label",
+            (
+                hud_on.label_r,
+                hud_on.label_cut,
+                hud_on.label_bright,
+                if hud_on.label { 1.0_f32 } else { 0.0 },
+            ),
+        ),
+        Uniform::new("u_hud_tone", (hud_on.floor, hud_on.ceil, hud_on.curve)),
+        Uniform::new(
+            "u_hud_bands",
+            (hud_on.split, hud_on.red_min, hud_on.red_max, hud_on.amber_min),
+        ),
+        Uniform::new("u_hud_sat", (hud_on.sat_lo, hud_on.sat_hi)),
     ];
+    let snapshot = if cal.is_some() && hud.is_some() {
+        state.hud.snapshot_due()
+    } else {
+        None
+    };
     FrameParts {
         elements,
         clear: Color32F::new(backdrop[0], backdrop[1], backdrop[2], backdrop[3]),
         cal,
         uniforms,
+        snapshot,
     }
 }
 
@@ -674,6 +802,64 @@ pub fn render_screen(state: &mut LiviState, screen_idx: usize) {
     }
 }
 
+fn save_snapshot(
+    renderer: &mut GlesRenderer,
+    tex: &GlesTexture,
+    size: (i32, i32),
+    path: &std::path::Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use smithay::backend::renderer::{ExportMem, TextureMapping};
+    let (w, h) = size;
+    let region = Rectangle::<i32, smithay::utils::Buffer>::from_size((w, h).into());
+    let mapping = renderer.copy_texture(tex, region, Fourcc::Abgr8888)?;
+    // The offscreen picture is stored upside down relative to the screen, so the
+    // saved file must be flipped when the read-back is not (seen on the Pi 4).
+    let bottom_up = !mapping.flipped();
+    let data = renderer.map_texture(&mapping)?;
+    crate::hud::write_png(path, w as u32, h as u32, data, bottom_up)?;
+    Ok(())
+}
+
+fn save_filtered_snapshot(
+    renderer: &mut GlesRenderer,
+    tex: &GlesTexture,
+    program: &GlesTexProgram,
+    uniforms: &[Uniform<'static>],
+    clear: Color32F,
+    size: (i32, i32),
+    path: &std::path::Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut out: GlesTexture = Offscreen::<GlesTexture>::create_buffer(
+        renderer,
+        Fourcc::Abgr8888,
+        smithay::utils::Size::from(size),
+    )?;
+    let texture = TextureRenderElement::from_static_texture(
+        Id::new(),
+        renderer.context_id(),
+        (0.0, 0.0),
+        tex.clone(),
+        1,
+        Transform::Normal,
+        None,
+        None,
+        None,
+        None,
+        ElementKind::Unspecified,
+    );
+    let element = LiviElement::Shaded(TextureShaderElement::new(
+        texture,
+        program.clone(),
+        uniforms.to_vec(),
+    ));
+    {
+        let mut tracker = OutputDamageTracker::new(size, 1.0, Transform::Normal);
+        let mut fb = Bind::<GlesTexture>::bind(renderer, &mut out)?;
+        tracker.render_output::<LiviElement, _>(renderer, &mut fb, 0, &[element], clear)?;
+    }
+    save_snapshot(renderer, &out, size, path)
+}
+
 pub fn calibrated(
     renderer: &mut GlesRenderer,
     parts: FrameParts,
@@ -698,6 +884,27 @@ pub fn calibrated(
             &parts.elements,
             parts.clear,
         )?;
+    }
+    if let Some(path) = parts.snapshot.as_deref() {
+        match save_snapshot(renderer, &tex, size, path) {
+            Ok(()) => log::info!("hud snapshot saved to {}", path.display()),
+            Err(e) => log::error!("hud snapshot failed: {e}"),
+        }
+        // The same picture with the filter on (without the logo box).
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("hud-frame");
+        let filtered = path.with_file_name(format!("{stem}-filtered.png"));
+        match save_filtered_snapshot(
+            renderer,
+            &tex,
+            &program,
+            &parts.uniforms,
+            parts.clear,
+            size,
+            &filtered,
+        ) {
+            Ok(()) => log::info!("hud filtered snapshot saved to {}", filtered.display()),
+            Err(e) => log::error!("hud filtered snapshot failed: {e}"),
+        }
     }
     let texture = TextureRenderElement::from_static_texture(
         Id::new(),

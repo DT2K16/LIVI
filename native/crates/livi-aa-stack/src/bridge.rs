@@ -41,6 +41,11 @@ pub struct Navigation {
     pub active: Option<bool>,
     pub app_name: Option<String>,
     pub road_name: Option<String>,
+    /// The road names of the upcoming step (empty text clears them).
+    pub after_road_name: Option<String>,
+    /// Lanes of the upcoming step: per lane, each direction as (shape, recommended).
+    /// `Some` with no lanes clears the guidance.
+    pub lanes: Option<Vec<Vec<(u32, bool)>>>,
     pub maneuver_type: Option<ManeuverType>,
     pub turn_side: Option<DrivingSide>,
     pub turn_angle: Option<u32>,
@@ -64,6 +69,8 @@ impl Navigation {
         take(&mut self.active, patch.active);
         take(&mut self.app_name, patch.app_name);
         take(&mut self.road_name, patch.road_name);
+        take(&mut self.after_road_name, patch.after_road_name);
+        take(&mut self.lanes, patch.lanes);
         take(&mut self.maneuver_type, patch.maneuver_type);
         take(&mut self.turn_side, patch.turn_side);
         take(&mut self.turn_angle, patch.turn_angle);
@@ -465,10 +472,23 @@ impl Bridge {
                 );
             }
             NavigationEvent::State(s) => {
+                // Roads and lanes belong to one step: when the next step has none,
+                // clear the old ones, but stay silent when there was nothing to clear.
+                let roads = s.roads.filter(|r| !r.is_empty());
+                let had_roads = self.navi.after_road_name.as_deref().is_some_and(|r| !r.is_empty());
+                let had_lanes = self.navi.lanes.as_deref().is_some_and(|l| !l.is_empty());
                 let patch = Navigation {
                     maneuver_type: nav_maneuver_type_to_code(s.maneuver_type),
                     turn_side: nav_maneuver_type_to_side(s.maneuver_type),
                     road_name: s.road_name.filter(|r| !r.is_empty()),
+                    after_road_name: roads.or_else(|| had_roads.then(String::new)),
+                    lanes: if !s.lanes.is_empty() {
+                        Some(s.lanes)
+                    } else if had_lanes {
+                        Some(Vec::new())
+                    } else {
+                        None
+                    },
                     destination_name: s.destination_address.filter(|d| !d.is_empty()),
                     ..Default::default()
                 };
@@ -515,6 +535,39 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn roads_and_lanes_follow_the_step_and_are_cleared_by_a_step_without_them() {
+        let mut b = Bridge::default();
+        let cfg = AaConfig::default();
+        let nav = |b: &mut Bridge, e| reports(b.on_event(SessionEvent::Navigation(e), &cfg));
+        let out = nav(
+            &mut b,
+            NavigationEvent::State(NavigationStateUpdate {
+                maneuver_type: Some(8),
+                roads: Some("I-69 N / Exit 31".into()),
+                lanes: vec![vec![(1, false), (5, true)]],
+                ..Default::default()
+            }),
+        );
+        let Report::Navigation(n) = &out[0] else {
+            panic!()
+        };
+        assert_eq!(n.after_road_name.as_deref(), Some("I-69 N / Exit 31"));
+        assert_eq!(n.lanes, Some(vec![vec![(1, false), (5, true)]]));
+        let out = nav(
+            &mut b,
+            NavigationEvent::State(NavigationStateUpdate {
+                maneuver_type: Some(8),
+                ..Default::default()
+            }),
+        );
+        let Report::Navigation(n) = &out[0] else {
+            panic!()
+        };
+        assert_eq!(n.after_road_name.as_deref(), Some(""));
+        assert_eq!(n.lanes, Some(Vec::new()));
     }
 
     #[test]

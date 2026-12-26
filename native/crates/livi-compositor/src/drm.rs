@@ -960,13 +960,27 @@ pub fn render(state: &mut LiviState, screen_idx: usize) {
     };
     output.needs_redraw = false;
     let clear = parts.clear;
-    let elements = match crate::render::calibrated(renderer, parts, output.logical()) {
+    let mut elements = match crate::render::calibrated(renderer, parts, output.logical()) {
         Ok(elements) => elements,
         Err(e) => {
             log::error!("calibration failed: {e}");
             return;
         }
     };
+    // First in the list is on top: the logo box goes over the filtered picture.
+    if let Some((buffer, at)) = state.hud.logo(output.logical())
+        && let Ok(element) = MemoryRenderBufferRenderElement::from_buffer(
+            renderer,
+            Point::<f64, smithay::utils::Physical>::from(at),
+            buffer,
+            None,
+            None,
+            None,
+            ElementKind::Unspecified,
+        )
+    {
+        elements.insert(0, LiviElement::Deco(element));
+    }
     let flipped = match output
         .surface
         .render_frame(renderer, &elements, clear, FrameFlags::DEFAULT)

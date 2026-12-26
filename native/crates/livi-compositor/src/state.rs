@@ -129,6 +129,7 @@ pub struct LiviState {
     pub video_cfgs: Vec<VideoCfg>,
 
     pub cal: CalState,
+    pub hud: crate::hud::HudState,
     pub renderer: Option<smithay::backend::renderer::gles::GlesRenderer>,
     pub cal_program: Option<smithay::backend::renderer::gles::GlesTexProgram>,
     pub blurs: bool,
@@ -256,6 +257,7 @@ impl LiviState {
             toplevels: Vec::new(),
             video_order: Vec::new(),
             video_cfgs: Vec::new(),
+            hud: crate::hud::HudState::new(),
             cal: CalState {
                 in_lut: false,
                 active: false,

@@ -7,6 +7,7 @@ import { Theme } from "theme.slint";
 import { Gauge, Readout } from "dashboard/gauge.slint";
 import { NavMini } from "dashboard/nav.slint";
 import { Blink, DashState, Signal } from "dashboard/state.slint";
+import { HudCard } from "dashboard/hud.slint";
 import { Strip } from "dashboard/strip.slint";
 import { CruiseTag, Dots, Lamp, LampRows, Level } from "dashboard/widgets.slint";
 
@@ -196,6 +197,13 @@ export component Dashboard inherits Rectangle {
     }
 
     if DashState.enabled && DashState.strip: Strip {
+        x: root.area-x;
+        y: root.area-y;
+        width: root.area-width;
+        height: root.area-height;
+    }
+
+    if DashState.enabled && DashState.map && !DashState.strip && !DashState.gauges: HudCard {
         x: root.area-x;
         y: root.area-y;
         width: root.area-width;
